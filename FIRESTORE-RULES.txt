@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 온라인 순위
+    match /rk/{board}/s/{id} {
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
+      allow create: if (board == 'all' || board.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && request.resource.data.keys().hasOnly(['n', 's'])
+        && request.resource.data.keys().hasAll(['n', 's'])
+        && request.resource.data.n is string
+        && request.resource.data.n.size() >= 1
+        && request.resource.data.n.size() <= 12
+        && request.resource.data.s is int
+        && request.resource.data.s >= 0
+        && request.resource.data.s <= 323;
+      allow update, delete: if false;
+    }
+
+    // 빠른 대전 방
+    match /mm/{id} {
+      function room(d) {
+        return d.keys().hasOnly(['st', 'n0', 'n1', 'g', 'v', 'hb0', 'hb1', 'left'])
+          && d.keys().hasAll(['st', 'n0', 'n1', 'g', 'v', 'hb0', 'hb1', 'left'])
+          && d.st in ['wait', 'play', 'end']
+          && d.n0 is string && d.n0.size() <= 12
+          && d.n1 is string && d.n1.size() <= 12
+          && d.g is string && d.g.size() <= 2000
+          && d.v is int && d.hb0 is int && d.hb1 is int && d.left is int;
+      }
+      allow get: if true;
+      allow list: if request.query.limit <= 20;
+      allow create: if room(request.resource.data) && request.resource.data.st == 'wait';
+      allow update: if resource.data.st != 'end' && room(request.resource.data)
+        && request.resource.data.n0 == resource.data.n0
+        && (resource.data.st == 'wait' || request.resource.data.n1 == resource.data.n1);
+      allow delete: if false;
+    }
+  }
+}
