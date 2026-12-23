@@ -172,9 +172,31 @@
       if (g.mode === "ai" && w === 1) Snd.lose(); else { Snd.win(); if (w >= 0) confetti(200); }
     }
     store.set(STAT, stat); say("게임이 끝났어요"); draw();
-    const { mode, level, players } = g;
-    dialog(`<div class="res"><h2>${head}</h2>${body}</div><button class="ok" data-a="again">한 판 더</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
+    const { mode, level, players } = g, online = window.YachuRank && mode === "solo";
+    const d = dialog(`<div class="res"><h2>${head}</h2>${body}</div>${online ? `<div class="send"><input type="text" id="nick" maxlength="12" placeholder="닉네임 (1~12자)" aria-label="순위에 올릴 닉네임" value="${esc(opt.nick || "")}"><button type="button" class="ok" id="sendBtn">순위에 올리기</button><div id="board"></div></div>` : ""}<button class="ok" data-a="again">한 판 더</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
       { again: () => start(mode, level, players.map((p) => p.name)), sheet: () => {}, home });
+    if (online) sender(d, tot[0]);
+  }
+  function sender(d, score) {
+    const nick = d.querySelector("#nick"), btn = d.querySelector("#sendBtn"), box = d.querySelector("#board"), done = {};
+    ranking(box);
+    const go = async () => {
+      const n = nick.value.trim().slice(0, 12);
+      if (!n) { nick.focus(); return; }
+      opt.nick = n; store.set(OPT, opt); btn.disabled = true; btn.textContent = "올리는 중";
+      try { await window.YachuRank.send(n, score, done); btn.textContent = "올렸어요"; nick.disabled = true; ranking(box); }
+      catch (e) { console.warn(e); btn.disabled = false; btn.textContent = "올리지 못했어요. 다시 시도"; }
+    };
+    btn.onclick = go; nick.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  }
+  function ranking(box, which = "all") {
+    const tab = (k, t) => `<button type="button" data-w="${k}" aria-pressed="${which === k}">${t}</button>`;
+    box.innerHTML = `<span class="seg">${tab("all", "전체 순위")}${tab("week", "이번 주")}</span><div class="list"><p class="empty">불러오는 중</p></div>`;
+    box.querySelectorAll("[data-w]").forEach((b) => { b.onclick = () => ranking(box, b.dataset.w); });
+    const list = box.querySelector(".list");
+    window.YachuRank.top(which).then((rows) => {
+      list.innerHTML = rows.length ? `<table><tr><th>순위</th><th>닉네임</th><th>점수</th></tr>${rows.map((e, i) => `<tr><td>${i + 1}위</td><td>${esc(e.n)}</td><td>${e.s}</td></tr>`).join("")}</table>` : '<p class="empty">아직 올라온 기록이 없어요.</p>';
+    }).catch((e) => { console.warn(e); list.innerHTML = '<p class="empty">온라인 순위를 불러오지 못했어요. 이 기기 기록은 "기록"에 남아 있어요.</p>'; });
   }
 
   /* ---------- 그리기 ---------- */
@@ -259,8 +281,9 @@
     },
     records() {
       const ai = Object.keys(LEVEL).filter((k) => stat.ai[k]);
-      dialog(`<h2>기록</h2><h3>혼자 하기</h3>${stat.solo.length ? `${stat.games ? `<p>${stat.games}판 · 평균 ${Math.round(stat.sum / stat.games)}점 · 야추를 만든 판 ${stat.yachts}번</p>` : ""}<table><tr><th>순위</th><th>점수</th><th>날짜</th></tr>${stat.solo.map((e, i) => `<tr><td>${i + 1}위</td><td>${e.s}</td><td>${esc(e.d || "예전 기록")}</td></tr>`).join("")}</table>` : '<p class="empty">아직 기록이 없어요. 한 판을 끝내면 여기에 남습니다.</p>'}
+      const d = dialog(`<h2>기록</h2>${window.YachuRank ? '<h3>온라인 순위</h3><div id="board"></div>' : ""}<h3>혼자 하기 (이 기기)</h3>${stat.solo.length ? `${stat.games ? `<p>${stat.games}판 · 평균 ${Math.round(stat.sum / stat.games)}점 · 야추를 만든 판 ${stat.yachts}번</p>` : ""}<table><tr><th>순위</th><th>점수</th><th>날짜</th></tr>${stat.solo.map((e, i) => `<tr><td>${i + 1}위</td><td>${e.s}</td><td>${esc(e.d || "예전 기록")}</td></tr>`).join("")}</table>` : '<p class="empty">아직 기록이 없어요. 한 판을 끝내면 여기에 남습니다.</p>'}
       <h3>컴퓨터와 대결</h3>${ai.length ? `<table><tr><th>난이도</th><th>승</th><th>무</th><th>패</th></tr>${ai.map((k) => `<tr><td>${LEVEL[k][0]}</td>${stat.ai[k].map((n) => `<td>${n}</td>`).join("")}</tr>`).join("")}</table>` : '<p class="empty">아직 대결한 적이 없어요.</p>'}<button class="ok" data-a="x">닫기</button>`);
+      if (window.YachuRank) ranking(d.querySelector("#board"));
     },
     settings() {
       const seg = (k, o) => `<span class="seg" data-k="${k}">${Object.entries(o).map(([v, t]) => `<button data-v="${v}" aria-pressed="${opt[k] === v}">${t}</button>`).join("")}</span>`;

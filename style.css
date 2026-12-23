@@ -204,3 +204,9 @@ tr.me { background: #ffe9b4; }
 }
 @media (prefers-reduced-motion: reduce) { #touch .tip { animation: none; } .pt.new { animation: none; } }
 @media (hover: none) { #touch kbd { display: none; } }
+
+/* 온라인 순위 */
+.send { margin-top: 12px; }
+.send .ok:disabled { opacity: .6; }
+#board { margin-top: 12px; }
+#board .seg { margin-bottom: 8px; }
