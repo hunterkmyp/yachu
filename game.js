@@ -497,7 +497,7 @@
       const b = e.target.closest("[data-a]"); if (!b) return; Snd.unlock(); Snd.ui(); const a = b.dataset.a;
       if (a === "resume") return open(s);
       if (a === "quick") return quick();
-      if (a === "ai" || a === "two") return menu(a);
+      if (a === "ai" || a === "two") { menu(a); return layout(); }
       const go2 = () => { if (a === "solo") start("solo"); else if (a === "two!") { opt.names = [$("n0").value.trim(), $("n1").value.trim()]; store.set(OPT, opt); start("two", null, opt.names); } else start("ai", a.slice(3)); };
       if (okSave) dialog('<h2>새로 시작할까요?</h2><p>하던 게임은 지워집니다.</p><button class="ok" data-a="yes">새로 시작</button><button class="ok alt" data-a="no">그대로 두기</button>', { yes: go2 }); else go2();
     };
@@ -505,7 +505,7 @@
 
   function layout() {
     const W = innerWidth, H = innerHeight; let r = $("view").getBoundingClientRect();
-    if (document.body.classList.contains("titling")) r = W > H ? { x: W * 0.36, y: H * 0.08, width: W * 0.62, height: H * 0.84 } : { x: 6, y: 10, width: W - 12, height: H * 0.42 };
+    if (document.body.classList.contains("titling")) r = W > H ? { x: W * 0.36, y: H * 0.08, width: W * 0.62, height: H * 0.84 } : { x: 6, y: 10, width: W - 12, height: Math.max(130, Math.min(H * 0.42, document.querySelector("#title h1").getBoundingClientRect().top - 18)) }; // 제목과 겹치지 않게
     if (table) table.fit(W, H, { x: r.x, y: r.y, w: Math.max(80, r.width), h: Math.max(80, r.height) });
     if (g) touch(myTurn() && !busy && g.rolled);
   }

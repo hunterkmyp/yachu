@@ -183,6 +183,11 @@ tr.me { background: #ffe9b4; }
   #title h1 { font-size: 88px; } .lead { font-size: 18px; margin: 6px 0 18px; } .menu { width: 100%; }
   .dl { padding: 20px 18px; } .set { grid-template-columns: 84px 1fr; }
 }
+/* 키가 작은 폰 세로: 첫 화면을 줄여 테이블 자리를 남김 */
+@media (max-width: 820px) and (orientation: portrait) and (max-height: 800px) {
+  #title h1 { font-size: 60px; } .lead { font-size: 16px; margin: 2px 0 10px; }
+  .menu { gap: 8px; } .go { min-height: 52px; padding: 6px 16px; } .go b { font-size: 20px; } .go small { font-size: 14px; }
+}
 /* 폰 가로 */
 @media (max-height: 560px) and (orientation: landscape) {
   #app { grid-template-columns: minmax(0, 1fr) minmax(400px, 50%); }
