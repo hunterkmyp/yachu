@@ -341,6 +341,7 @@
     draw(); over(how);
   }
   function over(how) {
+    if (g) g.off = false; // 결과가 정해졌으면 "처음"에서 다시 패배로 세지 않음
     const win = how !== "me", line = tally(win ? "w" : "l"); win ? Snd.win() : Snd.lose();
     result = () => dialog(`<div class="res"><h2>${how === "left" ? "상대가 나갔어요" : win ? "상대가 돌아오지 않았어요" : "자리를 비워 대전이 끝났어요"}</h2><p>${win ? "이긴 것" : "진 것"}으로 기록합니다.</p>${line}</div><button class="ok" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="home">처음 화면</button>`, { again: () => { home(); quick(); }, home });
     result(); if (g) draw();
