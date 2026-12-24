@@ -176,7 +176,7 @@
     cup.position.copy(CUP_WAIT);
 
     /* ---------- 움직임 ---------- */
-    let tweens = [], shaking = null, speed = 1;
+    let tweens = [], shaking = null, speed = 1, gen = 0; // gen: place() 로 새로 놓을 때마다 올려, 끊긴 움직임의 뒷처리를 막는다
     function tween(ms, fn, delay = 0) {
       return new Promise((res) => { tweens.push({ t0: performance.now() + delay * speed, ms: ms * speed, fn, res }); });
     }
@@ -209,7 +209,7 @@
       },
       /* 움직임을 모두 멈추고 지금 상태를 바로 놓기. values 가 null 이면 주사위는 컵 안 */
       place(values, kept) {
-        const old = tweens; tweens = []; shaking = null; old.forEach((t) => t.res());
+        const old = tweens; tweens = []; shaking = null; gen++; old.forEach((t) => t.res());
         fillCup(values ? 0 : 5); cup.quaternion.identity(); cup.position.copy(values ? CUP_SIDE : CUP_WAIT);
         dice.forEach((d, i) => {
           d.visible = !!values; lightSlot(i, !!values && kept[i]);
@@ -219,24 +219,27 @@
       },
       /* 고르지 않은 주사위를 컵에 담고 흔들기 시작 */
       async gather(idx) {
+        const my = gen;
         const go = moveCup(CUP_SHAKE, 0, 260);
         const inside = idx.filter((i) => dice[i].visible);
-        await Promise.all([go, ...inside.map((i, n) => fly(i, { p: CUP_SHAKE.clone(), q: dice[i].quaternion.clone() }, 300, 2.6, n * 30).then(() => { dice[i].visible = false; }))]);
+        await Promise.all([go, ...inside.map((i, n) => fly(i, { p: CUP_SHAKE.clone(), q: dice[i].quaternion.clone() }, 300, 2.6, n * 30).then(() => { if (my === gen) dice[i].visible = false; }))]);
+        if (my !== gen) return;
         fillCup(idx.length); shaking = performance.now();
       },
       async pour(values, idx) {
+        const my = gen;
         const sim = simulate(idx.length);
         shaking = null;
         const tip = moveCup(V(2.9, 4.3, -0.4), 2.0, 170);
         if (!sim) { // 물리가 끝내 안정되지 않으면(드묾) 바로 줄 세우기
-          await tip; idx.forEach((i) => { const r = restPose(i, values[i], false); dice[i].position.copy(r.p); dice[i].quaternion.copy(r.q); dice[i].visible = true; });
-          await moveCup(CUP_SIDE, 0, 420); return;
+          await tip; if (my !== gen) return; idx.forEach((i) => { const r = restPose(i, values[i], false); dice[i].position.copy(r.p); dice[i].quaternion.copy(r.q); dice[i].visible = true; });
+          if (my === gen) await moveCup(CUP_SIDE, 0, 420); return;
         }
-        await tween(110, () => {}); fillCup(0);
+        await tween(110, () => {}); if (my !== gen) return; fillCup(0);
         const turn = idx.map((i, n) => new T.Quaternion().setFromUnitVectors(V(...FACE[values[i]]), sim.tops[n].axis));
         idx.forEach((i) => { dice[i].visible = true; });
         let h = 0; const a = new T.Quaternion(), b = new T.Quaternion();
-        tip.then(() => moveCup(CUP_SIDE, 0, 520));
+        tip.then(() => { if (my === gen) moveCup(CUP_SIDE, 0, 520); });
         await tween(sim.dur * 1000, (k) => {
           const f = k * (sim.frames.length - 1), j = Math.min(sim.frames.length - 2, f | 0), u = f - j;
           idx.forEach((i, n) => {
@@ -247,15 +250,18 @@
           });
           while (h < sim.hits.length && sim.hits[h].t <= k * sim.dur) onSound(sim.hits[h++]);
         });
+        if (my !== gen) return;
         await tween(170, () => {});
+        if (my !== gen) return;
         await Promise.all(idx.map((i) => fly(i, restPose(i, values[i], false, dice[i].quaternion), 330, 0.7, 0)));
       },
       keep(i, value, on) { lightSlot(i, on); return fly(i, restPose(i, value, on, dice[i].quaternion), 230, 1.1, 0); },
       /* 차례가 끝나면 주사위를 컵으로 */
       async collect() {
+        const my = gen;
         dice.forEach((_, i) => lightSlot(i, false));
         const go = moveCup(CUP_WAIT, 0, 380);
-        await Promise.all([go, ...dice.map((d, i) => d.visible && fly(i, { p: CUP_WAIT.clone(), q: d.quaternion.clone() }, 340, 3.4, 60 + i * 35).then(() => { d.visible = false; }))]); fillCup(5);
+        await Promise.all([go, ...dice.map((d, i) => d.visible && fly(i, { p: CUP_WAIT.clone(), q: d.quaternion.clone() }, 340, 3.4, 60 + i * 35).then(() => { if (my === gen) d.visible = false; }))]); if (my === gen) fillCup(5);
       },
       /* 빈 화면 자리(rect)에 굴림판이 꼭 맞게 카메라를 놓는다 */
       fit(W, HH, rect) {

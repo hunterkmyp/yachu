@@ -12,6 +12,9 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const opt = Object.assign({ music: 0.5, sfx: 0.8, track: "cafe", speed: "normal", felt: "green", skin: "ivory", names: ["", ""] }, store.get(OPT, {}));
   const stat = Object.assign({ solo: [], games: 0, sum: 0, yachts: 0, ai: {} }, store.get(STAT, {}));
+  if (!Array.isArray(stat.solo)) stat.solo = []; // 저장 자료가 깨졌어도 게임은 열리게
+  if (!stat.ai || typeof stat.ai !== "object") stat.ai = {};
+  if (!Array.isArray(opt.names)) opt.names = ["", ""];
   if (!stat.moved) { // 초안 버전의 최고 점수 이어받기
     const old = Number(store.get(OLD_BEST, 0)); if (old > 0) stat.solo.push({ s: old, d: "" });
     stat.moved = true; store.set(STAT, stat);
@@ -485,7 +488,7 @@
   function apply() { Snd.music = opt.music; Snd.sfx = opt.sfx; Snd.track = opt.track; if (table) { table.setTheme(opt.felt, opt.skin); table.setSpeed(fast()); } }
 
   function menu(sub) {
-    const m = $("menu"), s = store.get(SAVE, null), okSave = s && s.v === 1 && !s.over, best = stat.solo[0];
+    const m = $("menu"), s = store.get(SAVE, null), okSave = s && s.v === 1 && !s.over && Array.isArray(s.players) && s.players.length > 0 && Array.isArray(s.dice) && Array.isArray(s.kept), best = stat.solo[0];
     const go = (a, t, d, main) => `<button class="go ${main ? "main" : ""}" data-a="${a}"><b>${t}</b><small>${d}</small></button>`;
     m.innerHTML = (okSave ? go("resume", "이어서 하기", `${s.mode === "solo" ? "혼자 하기" : s.mode === "ai" ? "컴퓨터와 대결" : "둘이서 하기"} · ${s.round}라운드`, true) : "")
       + (window.YachuNet ? go("quick", "빠른 대전", "접속한 사람이나 친구와 한 턴씩", !okSave) : "")
