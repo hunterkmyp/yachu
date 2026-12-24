@@ -44,7 +44,7 @@
   const canRoll = () => myTurn() && !busy && g.rolls > 0;
   const save = () => { if (!g || g.mode === "net") return; if (!g.over) store.set(SAVE, g); else store.del(SAVE); };
   const place = () => table && table.place(g && g.rolled ? g.dice : null, g ? g.kept : []);
-  const reset = () => { epoch++; result = null; busy = false; held = false; ask = -1; tip = null; fresh = null; Snd.shake(false); $("rollBtn").classList.remove("held"); };
+  const reset = () => { epoch++; result = null; overAt = 0; busy = false; held = false; ask = -1; tip = null; fresh = null; Snd.shake(false); $("rollBtn").classList.remove("held"); };
 
   function start(mode, level, names) {
     const mk = (name, ai) => ({ name, ai: !!ai, s: Array(12).fill(null) });
@@ -188,13 +188,16 @@
     const nick = d.querySelector("#nick"), btn = d.querySelector("#sendBtn"), box = d.querySelector("#board");
     const shown = () => { btn.disabled = true; btn.textContent = "올렸어요"; nick.disabled = true; };
     ranking(box); if (sent.ok) shown();
-    const go = async () => {
+    const wait = () => { btn.disabled = true; btn.textContent = "올리는 중"; sent.busy.then(() => { shown(); ranking(box); }, () => { btn.disabled = false; btn.textContent = "올리지 못했어요. 다시 시도"; }); };
+    const go = () => {
+      if (sent.busy || sent.ok) return;
       const n = nick.value.trim().slice(0, 12);
       if (!n) { nick.focus(); return; }
-      opt.nick = n; store.set(OPT, opt); btn.disabled = true; btn.textContent = "올리는 중";
-      try { await window.YachuRank.send(n, score, sent.done); sent.ok = true; shown(); ranking(box); }
-      catch (e) { console.warn(e); btn.disabled = false; btn.textContent = "올리지 못했어요. 다시 시도"; }
+      opt.nick = n; store.set(OPT, opt);
+      sent.busy = window.YachuRank.send(n, score, sent.done).then(() => { sent.ok = true; sent.busy = null; }, (e) => { console.warn(e); sent.busy = null; throw e; });
+      wait();
     };
+    if (sent.busy) wait();
     btn.onclick = go; nick.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
   }
   function ranking(box, which = "all") {
@@ -359,6 +362,7 @@
   }
   function bubble(who, t) { const b = $("bubble"), v = $("view").getBoundingClientRect(); b.innerHTML = `<small>${esc(who)}</small>${esc(t)}`; b.style.left = v.x + v.width / 2 + "px"; b.style.top = v.y + 10 + "px"; b.className = ""; void b.offsetWidth; b.className = "on"; Snd.ui(); }
   function leaveNet() {
+    if (g && g.over && !result) return; // 결과를 정리하는 잠깐 동안은 나가지 않음 (기록이 빠지지 않게)
     if (!net || !g || g.over) return home();
     dialog('<h2>대전을 그만둘까요?</h2><p>지금 나가면 진 것으로 기록됩니다.</p><button class="ok" data-a="stay">계속하기</button><button class="ok alt" data-a="go">나가기</button>', { stay: () => {}, go: () => { if (net && g && !g.over) tally("l"); home(); } });
   }
