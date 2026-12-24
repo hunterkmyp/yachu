@@ -3,7 +3,7 @@
   "use strict";
   const R = window.Rules, Snd = window.Sound, $ = (id) => document.getElementById(id);
   const LEVEL = { easy: ["쉬움", "가끔 엉뚱한 선택을 해요"], normal: ["보통", "제법 잘 고르지만 실수도 해요"], hard: ["어려움", "확률을 정확히 계산해요"] };
-  const SAVE = "yachu.save", STAT = "yachu.stat", OPT = "yachu.opt", OLD_BEST = "yacht_dice_solo_best_v1";
+  const SAVE = "yachu.save", STAT = "yachu.stat", OPT = "yachu.opt", NET = "yachu.net", OLD_BEST = "yacht_dice_solo_best_v1";
   const store = {
     get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장이 막힌 환경에서도 게임은 진행 */ } },
@@ -17,7 +17,7 @@
     stat.moved = true; store.set(STAT, stat);
   }
 
-  let g = null, busy = false, epoch = 0, undo = null, ask = -1, tip = null, fresh = null, table = null, net = null;
+  let g = null, busy = false, epoch = 0, undo = null, ask = -1, tip = null, fresh = null, table = null, net = null, clock = 0, stall = 0, link = 0, peer = 0, wish = -1;
   const CANCEL = { cancel: true };
   const now = () => { const e = epoch; return () => { if (e !== epoch) throw CANCEL; }; };
   const fast = () => (opt.speed === "fast" ? 0.55 : 1);
@@ -57,7 +57,7 @@
     if (P().ai) run(aiTurn);
     else if (g.rolled) guide();
   }
-  function quit() { if (net) { net.leave(); net = null; } }
+  function quit() { wish = -1; link = 0; if (net) { store.del(NET); net.leave(); net = null; } }
   function home() { save(); quit(); reset(); g = null; undo = null; if (table) table.place([6, 5, 4, 1, 3], [false, true, false, true, false]); document.body.classList.add("titling"); menu(); layout(); }
 
   /* 굴리기: 누르고 있으면 계속 흔들고, 떼면 쏟는다 */
@@ -111,7 +111,7 @@
     if (!had && R.bonus(p.s)) { Snd.bonus(); callout("보너스 +35", false); confetti(60); } else Snd.record(v);
     say(`${p.ai ? "컴퓨터가 " : ""}${R.CATS[c].name}에 ${v}점을 기록했어요`);
     g.cur = (g.cur + 1) % g.players.length; if (!g.cur) g.round++;
-    g.rolls = 3; g.rolled = false; g.kept = [false, false, false, false, false];
+    g.rolls = 3; g.rolled = false; g.kept = [false, false, false, false, false]; clock = Date.now(); stall = 0;
     if (g.round > 12) { g.over = true; g.round = 12; undo = null; }
     save(); publish(p); draw();
     if (table) await table.collect(); else await wait(200);
@@ -204,81 +204,179 @@
   }
 
   /* ---------- 빠른 대전 ---------- */
+  const TURN = 60, STALL = 110, TALK = ["반가워요!", "좋아요!", "아깝다", "대단해요!", "서둘러 주세요", "고마워요!"];
+  const pack = () => ({ k: g.k, s: g.players.map((p) => p.s), cur: g.cur, round: g.round, rolls: g.rolls, dice: g.dice, kept: g.kept, rolled: g.rolled, over: g.over });
+  const saveNet = () => { if (net && g && g.mode === "net" && !g.over) store.set(NET, { ...net.info(), g: pack(), clock }); };
   function publish(actor) {
     if (!net || !g || g.mode !== "net" || actor.remote) return;
-    net.push({ s: g.players.map((p) => p.s), cur: g.cur, round: g.round, rolls: g.rolls, dice: g.dice, kept: g.kept, rolled: g.rolled, over: g.over });
+    net.push(pack()); saveNet();
   }
   const int = (x, a, b) => Number.isInteger(x) && x >= a && x <= b;
-  const valid = (t) => t && Array.isArray(t.s) && t.s.length === 2 && t.s.every((a) => Array.isArray(a) && a.length === 12 && a.every((v) => v === null || int(v, 0, 50)))
+  const valid = (t) => t && int(t.k, 0, 9999) && Array.isArray(t.s) && t.s.length === 2 && t.s.every((a) => Array.isArray(a) && a.length === 12 && a.every((v) => v === null || int(v, 0, 50)))
     && int(t.cur, 0, 1) && int(t.round, 1, 12) && int(t.rolls, 0, 3) && Array.isArray(t.dice) && t.dice.length === 5 && t.dice.every((d) => int(d, 1, 6))
     && Array.isArray(t.kept) && t.kept.length === 5 && t.kept.every((k) => typeof k === "boolean") && typeof t.rolled === "boolean" && typeof t.over === "boolean";
+  function yourTurn() { say("내 차례예요. 굴려 주세요"); Snd.combo(); if (navigator.vibrate) navigator.vibrate([120, 80, 120]); if (document.hidden) document.title = "● 내 차례 — 야추"; }
   async function follow(t) { // 상대가 보낸 상태를 화면에 옮김
-    if (!g || g.mode !== "net" || g.over || !valid(t)) return;
-    const chk = now(), from = g.cur, turned = t.cur !== from, rolled = t.rolled && (turned || t.rolls < g.rolls), them = g.players[1 - g.me];
-    if (from === g.me) return; // 내 차례의 상태는 내가 기준
+    if (!g || g.mode !== "net" || !valid(t)) return;
+    if (t.k === wish && t.k !== g.k) play(t.k); // 상대가 다음 판을 먼저 시작함
+    if (t.k !== g.k || g.over || g.cur === g.me) return; // 내 차례의 상태는 내가 기준
+    const chk = now(), from = g.cur, turned = t.cur !== from, them = g.players[1 - g.me];
     const c = t.s[1 - g.me].findIndex((v, i) => v !== null && them.s[i] === null);
     them.s = t.s[1 - g.me].slice();
     if (turned) {
       if (c >= 0) { fresh = [from, c]; Snd.record(them.s[c]); say(`상대가 ${R.CATS[c].name}에 ${them.s[c]}점을 기록했어요`); }
       Object.assign(g, { cur: t.cur, round: t.round, rolls: 3, rolled: false, kept: [false, false, false, false, false], over: t.over });
+      clock = Date.now(); stall = 0; saveNet();
       busy = true; draw(); if (table) await table.collect(); else await wait(200); chk(); busy = false; fresh = null; draw();
       if (g.over) { await wait(500); chk(); return finish(); }
-      say("내 차례예요. 굴려 주세요"); return;
+      clock = Date.now(); saveNet(); return yourTurn();
     }
-    const before = g.kept.slice(); Object.assign(g, { rolls: t.rolls, dice: t.dice.slice(), kept: t.kept.slice(), rolled: t.rolled });
-    if (rolled) {
-      const idx = [0, 1, 2, 3, 4].filter((i) => !g.kept[i]);
-      busy = true; draw(); say("상대가 굴리고 있어요"); Snd.grab();
-      if (table) { await table.gather(idx); chk(); await table.pour(g.dice, idx); } else await wait(300);
-      chk(); busy = false; draw(); say("상대가 고르고 있어요");
-    } else { if (table) g.kept.forEach((k, i) => { if (k !== before[i]) table.keep(i, g.dice[i], k); }); draw(); }
+    const was = { dice: g.dice, kept: g.kept, rolled: g.rolled }, rolled = t.rolled && t.rolls < g.rolls;
+    Object.assign(g, { rolls: t.rolls, dice: t.dice.slice(), kept: t.kept.slice(), rolled: t.rolled }); saveNet();
+    // 중간 상태를 건너뛰었어도 마지막 모습이 맞게: 굴린 주사위를 먼저 가리고, 남긴 주사위는 받침으로
+    const idx = [0, 1, 2, 3, 4].filter((i) => rolled && (!t.kept[i] || !was.rolled || was.dice[i] !== t.dice[i]));
+    const shift = (list, dice) => Promise.all(list.map((i) => table && table.keep(i, dice[i], g.kept[i])));
+    busy = true; draw();
+    if (was.rolled) await shift([0, 1, 2, 3, 4].filter((i) => was.kept[i] !== t.kept[i] && !(idx.includes(i) && t.kept[i])), was.dice); chk();
+    if (idx.length) {
+      say("상대가 굴리고 있어요"); Snd.grab();
+      if (table) { await table.gather(idx); chk(); await table.pour(g.dice, idx); chk(); await shift(idx.filter((i) => g.kept[i]), g.dice); } else await wait(300);
+      chk();
+    }
+    busy = false; draw(); say("상대가 고르고 있어요");
+  }
+  function tally(k) { // 전적: w 승 · d 무 · l 패
+    const n = stat.net = Object.assign({ w: 0, d: 0, l: 0, run: 0, best: 0 }, stat.net);
+    n[k]++; n.run = k === "w" ? n.run + 1 : k === "l" ? 0 : n.run; n.best = Math.max(n.best, n.run); store.set(STAT, stat); store.del(NET);
+    return `<p>전적 ${n.w}승 ${n.d}무 ${n.l}패${n.run > 1 ? ` · ${n.run}연승 중` : ""}</p>`;
   }
   function netResult(tot) {
-    const me = g.me, w = tot[0] === tot[1] ? -1 : tot[0] > tot[1] ? 0 : 1;
-    if (net) { const n = net; setTimeout(() => n.close(), 8000); net = null; } // 마지막 상태가 전해질 시간
+    const me = g.me, w = tot[0] === tot[1] ? -1 : tot[0] > tot[1] ? 0 : 1, line = tally(w < 0 ? "d" : w === me ? "w" : "l");
     w === 1 - me ? Snd.lose() : Snd.win(); if (w === me) confetti(200);
     say("게임이 끝났어요"); draw();
-    dialog(`<div class="res"><h2>${w < 0 ? "비겼어요" : w === me ? "이겼어요!" : "졌어요"}</h2><div class="vs">${g.players.map((p, i) => `<div class="${i === w ? "w" : ""}">${esc(p.name)}<strong>${tot[i]}</strong></div>`).join("")}</div></div><button class="ok" data-a="again">다시 상대 찾기</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
+    const d = dialog(`<div class="res"><h2>${w < 0 ? "비겼어요" : w === me ? "이겼어요!" : "졌어요"}</h2><div class="vs">${g.players.map((p, i) => `<div class="${i === w ? "w" : ""}">${esc(p.name)}<strong>${tot[i]}</strong></div>`).join("")}</div>${line}</div><button type="button" class="ok" id="more">같은 상대와 한 판 더</button><button class="ok alt" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
       { again: () => { home(); quick(); }, sheet: () => {}, home });
+    d.querySelector("#more").onclick = () => { if (!net) return; Snd.ui(); wish = g.k + 1; net.raise(wish); rematch(); };
+    rematch();
   }
-  function quick() {
-    const d = dialog(`<h2>빠른 대전</h2><p>지금 접속해 있는 사람과 한 턴씩 겨룹니다.</p><input type="text" id="qn" maxlength="12" placeholder="닉네임 (1~12자)" aria-label="대전 닉네임" value="${esc(opt.nick || "")}"><button type="button" class="ok" id="qgo">상대 찾기</button><button class="ok alt" data-a="x">닫기</button>`);
-    const input = d.querySelector("#qn"), go = () => { const n = input.value.trim().slice(0, 12); if (!n) return input.focus(); opt.nick = n; store.set(OPT, opt); seek(n); };
-    d.querySelector("#qgo").onclick = go; input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  function rematch() { // 두 사람 모두 원하면 다음 판. 선공은 판마다 바뀜
+    if (!net || !g || !g.over) return;
+    const b = document.getElementById("more"), ready = peer === (g.k + 1) % 100;
+    if (wish === g.k + 1 && ready) return play(wish);
+    if (b) { b.disabled = wish === g.k + 1; b.textContent = b.disabled ? "상대의 대답을 기다리는 중" : ready ? "상대가 한 판 더 원해요. 시작하기" : "같은 상대와 한 판 더"; }
   }
-  function seek(nick) {
+  function quick(room) {
+    const d = dialog(`<h2>빠른 대전</h2><p>한 턴씩 번갈아 겨룹니다. 한 턴은 ${TURN}초예요.</p><input type="text" id="qn" maxlength="12" placeholder="닉네임 (1~12자)" aria-label="대전 닉네임" value="${esc(opt.nick || "")}"><button type="button" class="ok" id="qgo">아무나 만나기</button><h3>친구와 하기</h3><button type="button" class="ok alt" id="qhost">방 만들기</button><div class="join"><input type="text" id="qc" inputmode="numeric" maxlength="4" placeholder="방 번호 4자리" aria-label="방 번호" value="${esc(room || "")}"><button type="button" class="ok" id="qjoin">들어가기</button></div><p id="qe" class="empty" role="status"></p><button class="ok alt" data-a="x">닫기</button>`);
+    const q = (id) => d.querySelector(id), note = (t) => { q("#qe").textContent = t; };
+    const nick = () => { const n = q("#qn").value.trim().slice(0, 12); if (!n) { note("닉네임을 먼저 적어 주세요"); q("#qn").focus(); return ""; } opt.nick = n; store.set(OPT, opt); return n; };
+    const N = window.YachuNet;
+    q("#qgo").onclick = () => { const n = nick(); if (n) seek("상대를 찾는 중", "접속한 사람을 기다리고 있어요. 이 창을 열어 두세요.", (stop) => N.find(n, stop)); };
+    q("#qhost").onclick = () => { const n = nick(); if (n) seek("친구를 기다리는 중", "방을 만들고 있어요", (stop, set) => N.host(n, stop, (code) => {
+      set(`친구가 이 번호로 들어오면 시작합니다.<strong class="code">${code}</strong><button type="button" class="ok" id="qs2">초대 주소 보내기</button>`);
+      const b = document.getElementById("qs2"), url = `${location.origin}${location.pathname}?room=${code}`;
+      if (b) b.onclick = async () => { try { if (navigator.share) await navigator.share({ title: "야추 다이스", text: `야추 한 판 해요! 방 번호 ${code}`, url }); else { await navigator.clipboard.writeText(url); b.textContent = "주소를 복사했어요"; } } catch (e) { /* 보내기를 취소함 */ } };
+    })); };
+    const enter = async () => {
+      const n = nick(), code = q("#qc").value.trim(); if (!n) return; if (!/^\d{4}$/.test(code)) { note("방 번호 4자리를 적어 주세요"); return q("#qc").focus(); }
+      const b = q("#qjoin"); b.disabled = true; note("들어가는 중"); Snd.unlock();
+      try { const s = await N.join(n, +code); if (s) { if (!b.isConnected || !d.open) return s.leave(); d.close(); return begin(s); } note("그 번호의 방이 없어요. 번호를 확인해 주세요"); } catch (e) { console.warn(e); note("연결하지 못했어요. 인터넷을 확인해 주세요"); }
+      b.disabled = false;
+    };
+    q("#qjoin").onclick = enter; q("#qc").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); enter(); } };
+    q("#qn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); (room ? q("#qjoin") : q("#qgo")).click(); } };
+  }
+  function seek(title, text, finder) {
     let stop = false;
-    const d = dialog('<h2>상대를 찾는 중</h2><p id="qs" role="status">접속한 사람을 기다리고 있어요. 이 창을 열어 두세요.</p><button class="ok alt" data-a="x">그만두기</button>');
-    const mine = d.firstChild;
+    const d = dialog(`<h2>${title}</h2><div id="qs" role="status"><p>${text}</p></div><button class="ok alt" data-a="x">그만두기</button>`), mine = d.firstChild, box = d.querySelector("#qs");
     d.onclose = () => { if (d.firstChild === mine) { stop = true; d.onclose = null; } };
     Snd.unlock();
-    window.YachuNet.find(nick, () => stop).then((s) => {
+    finder(() => stop, (html) => { box.innerHTML = html; }).then((s) => {
       if (!s) return; if (stop) return s.leave();
       d.onclose = null; d.close(); begin(s);
-    }).catch((e) => { console.warn(e); if (!stop) d.querySelector("#qs").textContent = "빠른 대전에 연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."; });
+    }).catch((e) => { console.warn(e); if (!stop) box.textContent = "연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."; });
   }
-  function begin(s) {
-    const clean = (n, i) => String(n || "").slice(0, 12) || `${i + 1}번 선수`;
-    quit(); net = s;
-    open({ v: 1, mode: "net", me: s.me, players: s.names.map((n, i) => ({ name: clean(n, i), ai: false, remote: i !== s.me, s: Array(12).fill(null) })), cur: 0, round: 1, rolls: 3, dice: [1, 1, 1, 1, 1], kept: [false, false, false, false, false], rolled: false, over: false });
-    Snd.bonus(); say(s.me === 0 ? "상대를 만났어요. 먼저 굴려 주세요" : "상대를 만났어요. 상대가 먼저 해요");
-    s.watch(follow, (left) => {
-      if (net !== s) return; net = null; s.close(); if (!g || g.over) return;
-      reset(); g.over = true; draw();
-      dialog(`<h2>${left ? "상대가 나갔어요" : "연결이 끊겼어요"}</h2><p>대전을 마칩니다.</p><button class="ok" data-a="again">다시 상대 찾기</button><button class="ok alt" data-a="home">처음 화면</button>`, { again: () => { home(); quick(); }, home });
+  function play(k, st, at) { // k 번째 판 (0부터). st 가 있으면 이어하기
+    const clean = (n, i) => String(n || "").slice(0, 12) || `${i + 1}번 선수`, s = net;
+    wish = -1; stall = 0; clock = at || Date.now(); if ($("dlg").open) $("dlg").close();
+    const t = st || { cur: k % 2, round: 1, rolls: 3, dice: [1, 1, 1, 1, 1], kept: [false, false, false, false, false], rolled: false, over: false, s: [Array(12).fill(null), Array(12).fill(null)] };
+    open({ v: 1, mode: "net", k, me: s.me, players: s.names.map((n, i) => ({ name: clean(n, i), ai: false, remote: i !== s.me, s: t.s[i] })), cur: t.cur, round: t.round, rolls: t.rolls, dice: t.dice, kept: t.kept, rolled: t.rolled, over: t.over });
+    saveNet();
+    if (g.over) return finish();
+    if (g.cur !== g.me) say(st ? "상대 차례예요" : "상대가 먼저 해요"); else if (!g.rolled) yourTurn();
+  }
+  function begin(s, k = 0, st, at) {
+    if (net) net.leave(); net = s; peer = k % 100; link = 0; Snd.bonus(); play(k, st, at);
+    s.watch({
+      state: (t) => run(() => follow(t)),
+      emote: (n) => { if (TALK[n - 1]) bubble(g.players[1 - s.me].name, TALK[n - 1]); },
+      game: (n) => { peer = n; rematch(); },
+      link: (left) => { if (left && !g.over) say(`상대 연결이 끊겼어요. ${left}초 기다립니다`); else if (link && !left && !g.over) say(g.cur === g.me ? "상대가 돌아왔어요. 내 차례예요" : "상대가 돌아왔어요"); link = left; },
+      gone: (how) => { if (net === s) lost(how); }
     });
   }
+  function lost(how) {
+    net = null; if (!g) return;
+    if (g.over) { const b = document.getElementById("more"); if (b) { b.disabled = true; b.textContent = "상대가 나갔어요"; } return; }
+    reset(); g.over = true;
+    if (how === "offline") { // 내 인터넷이 끊김: 저장해 둔 대전으로 다시 연결
+      draw(); return dialog('<h2>인터넷이 끊겼어요</h2><p>90초 안에 돌아오면 이어서 할 수 있어요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="home">그만두기</button>', { re: () => comeBack(store.get(NET, null)), home: () => { tally("l"); home(); } });
+    }
+    draw(); over(how);
+  }
+  function over(how) {
+    const win = how !== "me", line = tally(win ? "w" : "l"); win ? Snd.win() : Snd.lose();
+    dialog(`<div class="res"><h2>${how === "left" ? "상대가 나갔어요" : win ? "상대가 돌아오지 않았어요" : "자리를 비워 대전이 끝났어요"}</h2><p>${win ? "이긴 것" : "진 것"}으로 기록합니다.</p>${line}</div><button class="ok" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="home">처음 화면</button>`, { again: () => { home(); quick(); }, home });
+  }
+  function comeBack(i) {
+    if (!i || !i.name) return home();
+    dialog("<h2>대전으로 돌아가는 중</h2><p>잠시만 기다려 주세요.</p>");
+    window.YachuNet.resume(i).then(({ d, s }) => {
+      if (d.st === "end") { $("dlg").close(); return over(d.left === i.me ? "me" : "left"); }
+      let t = null; try { t = JSON.parse(d.g); } catch (e) { /* 아직 아무도 두지 않음 */ }
+      const mine = !valid(t) || t.k !== i.game || d.v < i.v; // 내 마지막 수가 서버에 닿지 않았으면 내 것이 기준
+      if (mine) { t = i.g; if (i.v > d.v) s.again(t); }
+      begin(s, i.game, t, t.cur === i.g.cur && t.round === i.g.round ? i.clock : 0);
+    }).catch((e) => {
+      console.warn(e);
+      if (e.status === 404) { store.del(NET); return home(); }
+      dialog('<h2>대전에 다시 연결하지 못했어요</h2><p>인터넷을 확인해 주세요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="no">그만두기</button>', { re: () => comeBack(i), no: () => { tally("l"); home(); } });
+    });
+  }
+  function talk() {
+    dialog(`<h2>한마디</h2><div class="talk">${TALK.map((t, i) => `<button class="ok alt" data-a="${i}">${t}</button>`).join("")}</div>`, Object.fromEntries(TALK.map((t, i) => [i, () => {
+      if (!net || Date.now() - (talk.at || 0) < 2000) return; talk.at = Date.now(); net.emote(i + 1); bubble("나", t);
+    }])));
+  }
+  function bubble(who, t) { const b = $("bubble"), v = $("view").getBoundingClientRect(); b.innerHTML = `<small>${esc(who)}</small>${esc(t)}`; b.style.left = v.x + v.width / 2 + "px"; b.style.top = v.y + 10 + "px"; b.className = ""; void b.offsetWidth; b.className = "on"; Snd.ui(); }
+  function leaveNet() {
+    if (!net || !g || g.over) return home();
+    dialog('<h2>대전을 그만둘까요?</h2><p>지금 나가면 진 것으로 기록됩니다.</p><button class="ok" data-a="stay">계속하기</button><button class="ok alt" data-a="go">나가기</button>', { stay: () => {}, go: () => { if (net && g && !g.over) tally("l"); home(); } });
+  }
+  function tick() {
+    const el = document.getElementById("clock"); if (!net || !g || g.mode !== "net" || g.over) return;
+    const left = Math.max(0, Math.ceil(TURN - (Date.now() - clock) / 1000));
+    if (el) { el.textContent = left; el.classList.toggle("hot", left <= 10); }
+    if (g.cur === g.me) {
+      if (left > 0) return; if (held) return letGo(); if (busy) return;
+      run(async () => { // 시간 초과: 굴리지 않았으면 한 번 굴리고 가장 좋은 칸에 기록
+        callout("시간 초과", false); if (!g.rolled) await roll(wait(50));
+        await commit(R.think(P().s, g.dice, 0).cats[0].c);
+      });
+    } else if (!link && (stall += 0.5) > STALL) { const n = net; n.expel(); lost("lost"); } // 연결은 됐는데 두지 않음
+  }
+  setInterval(tick, 500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "야추 다이스"; });
 
   /* ---------- 그리기 ---------- */
   function say(t) { $("say").textContent = t; }
   function draw() {
     if (!g) return;
     const p = P(), two = g.players.length > 1, live = myTurn() && !busy && g.rolled;
-    $("turn").innerHTML = `${g.over ? "게임 끝" : two ? (p.name === "나" || (g.mode === "net" && g.cur === g.me) ? "내 차례" : `<span class="nm">${esc(p.name)}</span> 차례`) : "혼자 하기"}<small>${g.round} / 12 라운드${g.mode === "ai" ? " · " + LEVEL[g.level][0] : g.mode === "net" ? " · 빠른 대전" : ""}</small>`;
+    $("turn").innerHTML = `${g.over ? "게임 끝" : two ? (p.name === "나" || (g.mode === "net" && g.cur === g.me) ? "내 차례" : `<span class="nm">${esc(p.name)}</span> 차례`) : "혼자 하기"}${g.mode === "net" && !g.over ? ' <span id="clock"></span>' : ""}<small>${g.round} / 12 라운드${g.mode === "ai" ? " · " + LEVEL[g.level][0] : g.mode === "net" ? " · 빠른 대전" : ""}</small>`;
     const rb = $("rollBtn"); rb.disabled = !(canRoll() || held); $("rollText").textContent = g.over ? "끝났어요" : p.remote ? "상대 차례" : p.ai ? "컴퓨터 차례" : g.rolls === 0 ? "칸을 고르세요" : g.rolled || busy ? "다시 굴리기" : "굴리기";
     if (busy && !p.ai && g.rolls === 3) $("rollText").textContent = "굴리기";
     $("pips").innerHTML = [0, 1, 2].map((i) => `<i class="${i < g.rolls ? "on" : ""}"></i>`).join(""); rb.setAttribute("aria-label", `${$("rollText").textContent}, 남은 횟수 ${g.rolls}번`);
-    $("undoBtn").disabled = !undo; $("hintBtn").disabled = !live || g.mode === "net";
+    $("undoBtn").disabled = g.mode === "net" ? !net : !undo; $("undoBtn").textContent = g.mode === "net" ? "한마디" : "되돌리기"; $("hintBtn").style.visibility = g.mode === "net" ? "hidden" : ""; $("hintBtn").disabled = !live || g.mode === "net";
     sheet(live); touch(live);
   }
   function sheet(live) {
@@ -352,7 +450,7 @@
     records() {
       const ai = Object.keys(LEVEL).filter((k) => stat.ai[k]);
       const d = dialog(`<h2>기록</h2>${window.YachuRank ? '<h3>온라인 순위</h3><div id="board"></div>' : ""}<h3>혼자 하기 (이 기기)</h3>${stat.solo.length ? `${stat.games ? `<p>${stat.games}판 · 평균 ${Math.round(stat.sum / stat.games)}점 · 야추를 만든 판 ${stat.yachts}번</p>` : ""}<table><tr><th>순위</th><th>점수</th><th>날짜</th></tr>${stat.solo.map((e, i) => `<tr><td>${i + 1}위</td><td>${e.s}</td><td>${esc(e.d || "예전 기록")}</td></tr>`).join("")}</table>` : '<p class="empty">아직 기록이 없어요. 한 판을 끝내면 여기에 남습니다.</p>'}
-      <h3>컴퓨터와 대결</h3>${ai.length ? `<table><tr><th>난이도</th><th>승</th><th>무</th><th>패</th></tr>${ai.map((k) => `<tr><td>${LEVEL[k][0]}</td>${stat.ai[k].map((n) => `<td>${n}</td>`).join("")}</tr>`).join("")}</table>` : '<p class="empty">아직 대결한 적이 없어요.</p>'}<button class="ok" data-a="x">닫기</button>`);
+      <h3>컴퓨터와 대결</h3>${ai.length ? `<table><tr><th>난이도</th><th>승</th><th>무</th><th>패</th></tr>${ai.map((k) => `<tr><td>${LEVEL[k][0]}</td>${stat.ai[k].map((n) => `<td>${n}</td>`).join("")}</tr>`).join("")}</table>` : '<p class="empty">아직 대결한 적이 없어요.</p>'}${window.YachuNet ? `<h3>빠른 대전</h3>${stat.net ? `<p>${stat.net.w}승 ${stat.net.d}무 ${stat.net.l}패 · 최고 ${stat.net.best}연승</p>` : '<p class="empty">아직 대전한 적이 없어요.</p>'}` : ""}<button class="ok" data-a="x">닫기</button>`);
       if (window.YachuRank) ranking(d.querySelector("#board"));
     },
     settings() {
@@ -369,7 +467,7 @@
     const m = $("menu"), s = store.get(SAVE, null), okSave = s && s.v === 1 && !s.over, best = stat.solo[0];
     const go = (a, t, d, main) => `<button class="go ${main ? "main" : ""}" data-a="${a}"><b>${t}</b><small>${d}</small></button>`;
     m.innerHTML = (okSave ? go("resume", "이어서 하기", `${s.mode === "solo" ? "혼자 하기" : s.mode === "ai" ? "컴퓨터와 대결" : "둘이서 하기"} · ${s.round}라운드`, true) : "")
-      + (window.YachuNet ? go("quick", "빠른 대전", "접속한 사람과 한 턴씩", !okSave) : "")
+      + (window.YachuNet ? go("quick", "빠른 대전", "접속한 사람이나 친구와 한 턴씩", !okSave) : "")
       + go("solo", "혼자 하기", best ? `최고 기록 ${best.s}점` : "최고 점수에 도전", !okSave && !window.YachuNet)
       + (sub === "ai" ? `<div class="pickbox"><p>컴퓨터 실력을 고르세요</p>${Object.entries(LEVEL).map(([k, v]) => go("ai:" + k, v[0], v[1])).join("")}</div>` : go("ai", "컴퓨터와 대결", "실력 세 단계"))
       + (sub === "two" ? `<div class="pickbox"><p>두 사람의 이름</p><input type="text" id="n0" maxlength="6" placeholder="1번 선수" aria-label="첫 번째 이름" value="${esc(opt.names[0])}"><input type="text" id="n1" maxlength="6" placeholder="2번 선수" aria-label="두 번째 이름" value="${esc(opt.names[1])}">${go("two!", "시작하기", "한 기기에서 번갈아 굴려요", true)}</div>` : go("two", "둘이서 하기", "한 기기에서 번갈아"))
@@ -397,7 +495,7 @@
   addEventListener("pointerup", letGo); addEventListener("pointercancel", letGo); addEventListener("blur", letGo);
   rb.addEventListener("click", (e) => { if (e.detail === 0) { press(); letGo(); } });
   rb.addEventListener("contextmenu", (e) => e.preventDefault());
-  $("undoBtn").onclick = takeBack; $("hintBtn").onclick = hint; $("homeBtn").onclick = () => { Snd.ui(); home(); };
+  $("undoBtn").onclick = () => { if (g && g.mode === "net") { Snd.ui(); talk(); } else takeBack(); }; $("hintBtn").onclick = hint; $("homeBtn").onclick = () => { Snd.ui(); leaveNet(); };
   $("sheet").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (b) record(+b.dataset.c); });
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) { Snd.unlock(); Snd.ui(); PAGES[b.dataset.open](); } });
   addEventListener("keydown", (e) => {
@@ -417,5 +515,10 @@
   try { table = window.Table3D.create($("scene"), (h) => Snd.hit(h)); } catch (e) { console.warn("3D 를 쓸 수 없어 평면 주사위로 진행합니다", e); $("scene").style.display = "none"; }
   apply(); home();
   document.fonts.ready.then(layout);
+  if (window.YachuNet) {
+    const i = store.get(NET, null), room = (location.search.match(/[?&]room=(\d{4})\b/) || [])[1];
+    if (room) history.replaceState(null, "", location.pathname);
+    if (i) comeBack(i); else if (room) quick(room);
+  }
   window.YachuGame = { get state() { return g; }, get busy() { return busy; }, get flat() { return !table; } };
 })();

@@ -1,5 +1,5 @@
 // 한 번 연 뒤에는 인터넷 없이도 열리게 저장. 온라인이면 항상 새 파일을 먼저 받는다
-const C = "yachu-v4";
+const C = "yachu-v5";
 const FILES = ["./", "index.html", "style.css", "game.js", "rank.js", "net.js", "full.js", "rules.js", "audio.js", "table3d.js", "vendor.js", "assets.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));

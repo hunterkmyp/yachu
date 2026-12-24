@@ -210,3 +210,16 @@ tr.me { background: #ffe9b4; }
 .send .ok:disabled { opacity: .6; }
 #board { margin-top: 12px; }
 #board .seg { margin-bottom: 8px; }
+
+/* 빠른 대전 */
+#clock { display: inline-block; min-width: 2.2em; padding: 1px 8px; border-radius: 9px; background: #ffffff24; font: 700 .72em/1.5 var(--body); text-align: center; vertical-align: .12em; font-variant-numeric: tabular-nums; }
+#clock.hot { background: var(--red); color: #fff; }
+.join { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; } .join .ok { margin: 0; min-height: 48px; }
+.code { display: block; margin: 10px 0 4px; font: 400 64px/1.1 var(--head); letter-spacing: .12em; text-align: center; color: var(--red); }
+.talk { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; } .talk .ok { margin: 0; }
+#more:disabled, #qjoin:disabled { opacity: .6; }
+#bubble { position: fixed; z-index: 32; transform: translateX(-50%); opacity: 0; pointer-events: none; padding: 8px 20px 10px; border-radius: 16px; background: var(--paper); color: var(--ink); font: 400 24px/1.2 var(--head); text-align: center; white-space: nowrap; }
+#bubble small { display: block; font: 600 13px/1.4 var(--body); color: var(--ink2); }
+#bubble.on { animation: talk 3s both; }
+@keyframes talk { 0% { opacity: 0; margin-top: 12px; } 8%, 85% { opacity: 1; margin-top: 0; } 100% { opacity: 0; } }
+#dlg p + input { margin-top: 8px; }
