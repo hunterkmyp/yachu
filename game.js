@@ -17,7 +17,7 @@
     stat.moved = true; store.set(STAT, stat);
   }
 
-  let g = null, busy = false, epoch = 0, undo = null, ask = -1, tip = null, fresh = null, table = null, net = null, clock = 0, stall = 0, link = 0, peer = 0, wish = -1;
+  let g = null, busy = false, epoch = 0, undo = null, ask = -1, tip = null, fresh = null, table = null, net = null, clock = 0, stall = 0, link = 0, peer = 0, wish = -1, result = null, overAt = 0, lock = null;
   const CANCEL = { cancel: true };
   const now = () => { const e = epoch; return () => { if (e !== epoch) throw CANCEL; }; };
   const fast = () => (opt.speed === "fast" ? 0.55 : 1);
@@ -44,7 +44,7 @@
   const canRoll = () => myTurn() && !busy && g.rolls > 0;
   const save = () => { if (!g || g.mode === "net") return; if (!g.over) store.set(SAVE, g); else store.del(SAVE); };
   const place = () => table && table.place(g && g.rolled ? g.dice : null, g ? g.kept : []);
-  const reset = () => { epoch++; busy = false; held = false; ask = -1; tip = null; fresh = null; Snd.shake(false); $("rollBtn").classList.remove("held"); };
+  const reset = () => { epoch++; result = null; busy = false; held = false; ask = -1; tip = null; fresh = null; Snd.shake(false); $("rollBtn").classList.remove("held"); };
 
   function start(mode, level, names) {
     const mk = (name, ai) => ({ name, ai: !!ai, s: Array(12).fill(null) });
@@ -175,20 +175,24 @@
       if (g.mode === "ai") { const a = stat.ai[g.level] = stat.ai[g.level] || [0, 0, 0]; a[w < 0 ? 1 : w === 0 ? 0 : 2]++; }
       if (g.mode === "ai" && w === 1) Snd.lose(); else { Snd.win(); if (w >= 0) confetti(200); }
     }
-    store.set(STAT, stat); say("게임이 끝났어요"); draw();
-    const { mode, level, players } = g, online = window.YachuRank && mode === "solo" && !g.hinted;
-    const d = dialog(`<div class="res"><h2>${head}</h2>${body}${window.YachuRank && mode === "solo" && g.hinted ? "<p>힌트를 쓴 판은 온라인 순위에 올리지 않아요.</p>" : ""}</div>${online ? `<div class="send"><input type="text" id="nick" maxlength="12" placeholder="닉네임 (1~12자)" aria-label="순위에 올릴 닉네임" value="${esc(opt.nick || "")}"><button type="button" class="ok" id="sendBtn">순위에 올리기</button><div id="board"></div></div>` : ""}<button class="ok" data-a="again">한 판 더</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
-      { again: () => start(mode, level, players.map((p) => p.name)), sheet: () => {}, home });
-    if (online) sender(d, tot[0]);
+    store.set(STAT, stat); say("게임이 끝났어요");
+    const { mode, level, players } = g, online = window.YachuRank && mode === "solo" && !g.hinted, hinted = window.YachuRank && mode === "solo" && g.hinted, sent = { done: {}, ok: false };
+    result = () => {
+      const d = dialog(`<div class="res"><h2>${head}</h2>${body}${hinted ? "<p>힌트를 쓴 판은 온라인 순위에 올리지 않아요.</p>" : ""}</div>${online ? `<div class="send"><input type="text" id="nick" maxlength="12" placeholder="닉네임 (1~12자)" aria-label="순위에 올릴 닉네임" value="${esc(opt.nick || "")}"><button type="button" class="ok" id="sendBtn">순위에 올리기</button><div id="board"></div></div>` : ""}<button class="ok" data-a="again">한 판 더</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
+        { again: () => start(mode, level, players.map((p) => p.name)), sheet: () => {}, home });
+      if (online) sender(d, tot[0], sent);
+    };
+    draw(); result();
   }
-  function sender(d, score) {
-    const nick = d.querySelector("#nick"), btn = d.querySelector("#sendBtn"), box = d.querySelector("#board"), done = {};
-    ranking(box);
+  function sender(d, score, sent) {
+    const nick = d.querySelector("#nick"), btn = d.querySelector("#sendBtn"), box = d.querySelector("#board");
+    const shown = () => { btn.disabled = true; btn.textContent = "올렸어요"; nick.disabled = true; };
+    ranking(box); if (sent.ok) shown();
     const go = async () => {
       const n = nick.value.trim().slice(0, 12);
       if (!n) { nick.focus(); return; }
       opt.nick = n; store.set(OPT, opt); btn.disabled = true; btn.textContent = "올리는 중";
-      try { await window.YachuRank.send(n, score, done); btn.textContent = "올렸어요"; nick.disabled = true; ranking(box); }
+      try { await window.YachuRank.send(n, score, sent.done); sent.ok = true; shown(); ranking(box); }
       catch (e) { console.warn(e); btn.disabled = false; btn.textContent = "올리지 못했어요. 다시 시도"; }
     };
     btn.onclick = go; nick.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
@@ -204,7 +208,7 @@
   }
 
   /* ---------- 빠른 대전 ---------- */
-  const TURN = 60, STALL = 110, TALK = ["반가워요!", "좋아요!", "아깝다", "대단해요!", "서둘러 주세요", "고마워요!"];
+  const TURN = 60, STALL = 110, IDLE = 180000, TALK = ["반가워요!", "좋아요!", "아깝다", "대단해요!", "서둘러 주세요", "고마워요!"];
   const pack = () => ({ k: g.k, s: g.players.map((p) => p.s), cur: g.cur, round: g.round, rolls: g.rolls, dice: g.dice, kept: g.kept, rolled: g.rolled, over: g.over });
   const saveNet = () => { if (net && g && g.mode === "net" && !g.over) store.set(NET, { ...net.info(), g: pack(), clock }); };
   function publish(actor) {
@@ -253,16 +257,21 @@
   function netResult(tot) {
     const me = g.me, w = tot[0] === tot[1] ? -1 : tot[0] > tot[1] ? 0 : 1, line = tally(w < 0 ? "d" : w === me ? "w" : "l");
     w === 1 - me ? Snd.lose() : Snd.win(); if (w === me) confetti(200);
-    say("게임이 끝났어요"); draw();
-    const d = dialog(`<div class="res"><h2>${w < 0 ? "비겼어요" : w === me ? "이겼어요!" : "졌어요"}</h2><div class="vs">${g.players.map((p, i) => `<div class="${i === w ? "w" : ""}">${esc(p.name)}<strong>${tot[i]}</strong></div>`).join("")}</div>${line}</div><button type="button" class="ok" id="more">같은 상대와 한 판 더</button><button class="ok alt" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
-      { again: () => { home(); quick(); }, sheet: () => {}, home });
-    d.querySelector("#more").onclick = () => { if (!net) return; Snd.ui(); wish = g.k + 1; net.raise(wish); rematch(); };
-    rematch();
+    say("게임이 끝났어요"); overAt = Date.now();
+    result = () => {
+      const d = dialog(`<div class="res"><h2>${w < 0 ? "비겼어요" : w === me ? "이겼어요!" : "졌어요"}</h2><div class="vs">${g.players.map((p, i) => `<div class="${i === w ? "w" : ""}">${esc(p.name)}<strong>${tot[i]}</strong></div>`).join("")}</div>${line}</div><button type="button" class="ok" id="more">같은 상대와 한 판 더</button><button class="ok alt" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="sheet">점수판 보기</button><button class="ok alt" data-a="home">처음 화면</button>`,
+        { again: () => { home(); quick(); }, sheet: () => {}, home });
+      d.querySelector("#more").onclick = () => { if (!net) return; Snd.ui(); wish = g.k + 1; overAt = Date.now(); net.raise(wish); rematch(); };
+      if (!net) gone(); else rematch();
+    };
+    draw(); result();
   }
+  function gone(t = "상대가 나갔어요") { const b = document.getElementById("more"); if (b) { b.disabled = true; b.textContent = t; } }
   function rematch() { // 두 사람 모두 원하면 다음 판. 선공은 판마다 바뀜
     if (!net || !g || !g.over) return;
     const b = document.getElementById("more"), ready = peer === (g.k + 1) % 100;
     if (wish === g.k + 1 && ready) return play(wish);
+    if (ready) say("상대가 한 판 더 원해요. 결과 보기를 눌러 주세요");
     if (b) { b.disabled = wish === g.k + 1; b.textContent = b.disabled ? "상대의 대답을 기다리는 중" : ready ? "상대가 한 판 더 원해요. 시작하기" : "같은 상대와 한 판 더"; }
   }
   function quick(room) {
@@ -293,7 +302,7 @@
     finder(() => stop, (html) => { box.innerHTML = html; }).then((s) => {
       if (!s) return; if (stop) return s.leave();
       d.onclose = null; d.close(); begin(s);
-    }).catch((e) => { console.warn(e); if (!stop) box.textContent = "연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."; });
+    }).catch((e) => { console.warn(e); if (!stop) box.textContent = e.timeout ? "10분 동안 상대가 없어 멈췄어요. 다시 시도해 주세요." : "연결하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."; });
   }
   function play(k, st, at) { // k 번째 판 (0부터). st 가 있으면 이어하기
     const clean = (n, i) => String(n || "").slice(0, 12) || `${i + 1}번 선수`, s = net;
@@ -316,7 +325,7 @@
   }
   function lost(how) {
     net = null; if (!g) return;
-    if (g.over) { const b = document.getElementById("more"); if (b) { b.disabled = true; b.textContent = "상대가 나갔어요"; } return; }
+    if (g.over) return gone();
     reset(); g.over = true;
     if (how === "offline") { // 내 인터넷이 끊김: 저장해 둔 대전으로 다시 연결
       draw(); return dialog('<h2>인터넷이 끊겼어요</h2><p>90초 안에 돌아오면 이어서 할 수 있어요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="home">그만두기</button>', { re: () => comeBack(store.get(NET, null)), home: () => { tally("l"); home(); } });
@@ -325,7 +334,8 @@
   }
   function over(how) {
     const win = how !== "me", line = tally(win ? "w" : "l"); win ? Snd.win() : Snd.lose();
-    dialog(`<div class="res"><h2>${how === "left" ? "상대가 나갔어요" : win ? "상대가 돌아오지 않았어요" : "자리를 비워 대전이 끝났어요"}</h2><p>${win ? "이긴 것" : "진 것"}으로 기록합니다.</p>${line}</div><button class="ok" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="home">처음 화면</button>`, { again: () => { home(); quick(); }, home });
+    result = () => dialog(`<div class="res"><h2>${how === "left" ? "상대가 나갔어요" : win ? "상대가 돌아오지 않았어요" : "자리를 비워 대전이 끝났어요"}</h2><p>${win ? "이긴 것" : "진 것"}으로 기록합니다.</p>${line}</div><button class="ok" data-a="again">다른 상대 찾기</button><button class="ok alt" data-a="home">처음 화면</button>`, { again: () => { home(); quick(); }, home });
+    result(); if (g) draw();
   }
   function comeBack(i) {
     if (!i || !i.name) return home();
@@ -353,7 +363,8 @@
     dialog('<h2>대전을 그만둘까요?</h2><p>지금 나가면 진 것으로 기록됩니다.</p><button class="ok" data-a="stay">계속하기</button><button class="ok alt" data-a="go">나가기</button>', { stay: () => {}, go: () => { if (net && g && !g.over) tally("l"); home(); } });
   }
   function tick() {
-    const el = document.getElementById("clock"); if (!net || !g || g.mode !== "net" || g.over) return;
+    const el = document.getElementById("clock"); if (!net || !g || g.mode !== "net") return;
+    if (g.over) { if (overAt && Date.now() - overAt > IDLE) { net.leave(); net = null; gone("시간이 지나 연결을 끝냈어요"); } return; }
     const left = Math.max(0, Math.ceil(TURN - (Date.now() - clock) / 1000));
     if (el) { el.textContent = left; el.classList.toggle("hot", left <= 10); }
     if (g.cur === g.me) {
@@ -364,7 +375,13 @@
       });
     } else if (!link && (stall += 0.5) > STALL) { const n = net; n.expel(); lost("lost"); } // 연결은 됐는데 두지 않음
   }
-  setInterval(tick, 500);
+  async function awake() { // 게임 중에는 화면이 꺼지지 않게 (지원하는 기기만)
+    if (!navigator.wakeLock || document.hidden) return;
+    const want = !!g && !g.over;
+    if (want && !lock) { lock = "…"; try { lock = await navigator.wakeLock.request("screen"); lock.onrelease = () => { lock = null; }; } catch (e) { lock = null; } }
+    else if (!want && lock && lock.release) { const l = lock; lock = null; l.release().catch(() => {}); }
+  }
+  setInterval(() => { tick(); awake(); }, 500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = "야추 다이스"; });
 
   /* ---------- 그리기 ---------- */
@@ -373,7 +390,7 @@
     if (!g) return;
     const p = P(), two = g.players.length > 1, live = myTurn() && !busy && g.rolled;
     $("turn").innerHTML = `${g.over ? "게임 끝" : two ? (p.name === "나" || (g.mode === "net" && g.cur === g.me) ? "내 차례" : `<span class="nm">${esc(p.name)}</span> 차례`) : "혼자 하기"}${g.mode === "net" && !g.over ? ' <span id="clock"></span>' : ""}<small>${g.round} / 12 라운드${g.mode === "ai" ? " · " + LEVEL[g.level][0] : g.mode === "net" ? " · 빠른 대전" : ""}</small>`;
-    const rb = $("rollBtn"); rb.disabled = !(canRoll() || held); $("rollText").textContent = g.over ? "끝났어요" : p.remote ? "상대 차례" : p.ai ? "컴퓨터 차례" : g.rolls === 0 ? "칸을 고르세요" : g.rolled || busy ? "다시 굴리기" : "굴리기";
+    const rb = $("rollBtn"); rb.disabled = !(canRoll() || held || (g.over && result)); $("rollText").textContent = g.over ? "결과 보기" : p.remote ? "상대 차례" : p.ai ? "컴퓨터 차례" : g.rolls === 0 ? "칸을 고르세요" : g.rolled || busy ? "다시 굴리기" : "굴리기";
     if (busy && !p.ai && g.rolls === 3) $("rollText").textContent = "굴리기";
     $("pips").innerHTML = [0, 1, 2].map((i) => `<i class="${i < g.rolls ? "on" : ""}"></i>`).join(""); rb.setAttribute("aria-label", `${$("rollText").textContent}, 남은 횟수 ${g.rolls}번`);
     $("undoBtn").disabled = g.mode === "net" ? !net : !undo; $("undoBtn").textContent = g.mode === "net" ? "한마디" : "되돌리기"; $("hintBtn").style.visibility = g.mode === "net" ? "hidden" : ""; $("hintBtn").disabled = !live || g.mode === "net";
@@ -493,7 +510,7 @@
   const rb = $("rollBtn");
   rb.addEventListener("pointerdown", (e) => { if (e.button === 0) press(); });
   addEventListener("pointerup", letGo); addEventListener("pointercancel", letGo); addEventListener("blur", letGo);
-  rb.addEventListener("click", (e) => { if (e.detail === 0) { press(); letGo(); } });
+  rb.addEventListener("click", (e) => { if (g && g.over) { if (result) { Snd.ui(); result(); } } else if (e.detail === 0) { press(); letGo(); } });
   rb.addEventListener("contextmenu", (e) => e.preventDefault());
   $("undoBtn").onclick = () => { if (g && g.mode === "net") { Snd.ui(); talk(); } else takeBack(); }; $("hintBtn").onclick = hint; $("homeBtn").onclick = () => { Snd.ui(); leaveNet(); };
   $("sheet").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (b) record(+b.dataset.c); });
@@ -501,6 +518,7 @@
   addEventListener("keydown", (e) => {
     if ($("dlg").open || !g || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === "Space") {
+      if (g.over) return;
       const a = document.activeElement; if (a && a !== rb && a.tagName === "BUTTON" && $("app").contains(a) && a.matches(":focus-visible")) return;
       e.preventDefault(); if (!e.repeat) press();
     } else if (/^(Digit|Numpad)[1-5]$/.test(e.code)) toggle(+e.code.slice(-1) - 1);

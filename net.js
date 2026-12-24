@@ -40,9 +40,11 @@ window.YachuNet = (function () {
   async function wait(mine, nick, stop, merge) {
     const close = async () => { const d = await get(mine.name); if (d.st !== "wait") return d; await patch(mine.name, { st: "end", left: -1 }, d.up); return null; };
     let fails = 0;
+    const began = Date.now();
     for (let i = 1; ; i++) {
       await sleep(1500);
-      if (stop()) { try { const d = await close(); if (d && d.st === "play") session(mine.name, 0, [nick, d.n1]).leave(); } catch (e) { /* 신호가 끊긴 방은 무시됨 */ } return null; }
+      const late = Date.now() - began > 600000; // 10분 넘게 상대가 없으면 방을 닫음
+      if (stop() || late) { try { const d = await close(); if (d && d.st === "play") { const s = session(mine.name, 0, [nick, d.n1]); if (!stop()) return s; s.leave(); } } catch (e) { /* 신호가 끊긴 방은 무시됨 */ } if (!stop()) throw Object.assign(new Error("timeout"), { timeout: true }); return null; }
       try {
         const d = await get(mine.name);
         if (d.st === "play") return session(mine.name, 0, [nick, d.n1]);

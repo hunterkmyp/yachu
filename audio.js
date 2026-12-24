@@ -84,7 +84,7 @@
         }
         this.playTrack(this.track);
       }
-      if (this.ctx.state === "suspended" && !document.hidden) this.ctx.resume();
+      if (this.ctx.state !== "running" && !document.hidden) this.ctx.resume(); // 아이폰은 전화 뒤 "interrupted" 상태가 됨
     },
     playTrack(id) {
       this.track = TRACKS[id] ? id : "cafe"; if (!this.ctx) return;
