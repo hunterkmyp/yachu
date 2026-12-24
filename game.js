@@ -334,7 +334,9 @@
     if (g.over) return gone();
     reset(); g.over = true;
     if (how === "offline") { // 내 인터넷이 끊김: 저장해 둔 대전으로 다시 연결
-      draw(); return dialog('<h2>인터넷이 끊겼어요</h2><p>90초 안에 돌아오면 이어서 할 수 있어요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="home">그만두기</button>', { re: () => comeBack(store.get(NET, null)), home: () => { tally("l"); home(); } });
+      g.off = true;
+      result = () => dialog('<h2>인터넷이 끊겼어요</h2><p>90초 안에 돌아오면 이어서 할 수 있어요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="home">그만두기</button>', { re: () => comeBack(store.get(NET, null)), home: () => { tally("l"); home(); } });
+      draw(); return result();
     }
     draw(); over(how);
   }
@@ -346,7 +348,9 @@
   function comeBack(i) {
     if (!i || !i.name) return home();
     dialog("<h2>대전으로 돌아가는 중</h2><p>잠시만 기다려 주세요.</p>");
+    const at = epoch;
     window.YachuNet.resume(i).then(({ d, s }) => {
+      if (at !== epoch) return s.close();
       if (d.st === "end") { $("dlg").close(); return over(d.left === i.me ? "me" : "left"); }
       let t = null; try { t = JSON.parse(d.g); } catch (e) { /* 아직 아무도 두지 않음 */ }
       const mine = !valid(t) || t.k !== i.game || d.v < i.v; // 내 마지막 수가 서버에 닿지 않았으면 내 것이 기준
@@ -354,6 +358,7 @@
       begin(s, i.game, t, t.cur === i.g.cur && t.round === i.g.round ? i.clock : 0);
     }).catch((e) => {
       console.warn(e);
+      if (at !== epoch) return;
       if (e.status === 404) { store.del(NET); return home(); }
       dialog('<h2>대전에 다시 연결하지 못했어요</h2><p>인터넷을 확인해 주세요.</p><button class="ok" data-a="re">다시 연결</button><button class="ok alt" data-a="no">그만두기</button>', { re: () => comeBack(i), no: () => { tally("l"); home(); } });
     });
@@ -366,6 +371,7 @@
   function bubble(who, t) { const b = $("bubble"), v = $("view").getBoundingClientRect(); b.innerHTML = `<small>${esc(who)}</small>${esc(t)}`; b.style.left = v.x + v.width / 2 + "px"; b.style.top = v.y + 10 + "px"; b.className = ""; void b.offsetWidth; b.className = "on"; Snd.ui(); }
   function leaveNet() {
     if (g && g.over && !result) return; // 결과를 정리하는 잠깐 동안은 나가지 않음 (기록이 빠지지 않게)
+    if (g && g.off) { tally("l"); return home(); }
     if (!net || !g || g.over) return home();
     dialog('<h2>대전을 그만둘까요?</h2><p>지금 나가면 진 것으로 기록됩니다.</p><button class="ok" data-a="stay">계속하기</button><button class="ok alt" data-a="go">나가기</button>', { stay: () => {}, go: () => { if (net && g && !g.over) tally("l"); home(); } });
   }
