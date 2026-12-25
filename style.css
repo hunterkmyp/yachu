@@ -248,3 +248,20 @@ tr.me { background: #ffe9b4; }
   .row.ask .pt.pre { font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { #sheet[data-need] button.row .pre { animation: none; } }
+/* 아주 작은 폰: 메뉴가 점수판에 덮이거나 주사위 판이 가려지지 않게 */
+@media (max-width: 340px) and (orientation: portrait) {
+  .row .cat { grid-template-columns: 1fr; padding-left: 6px; } .row .cat svg { display: none; }
+  .row .cat b { font-size: 12.5px; line-height: 1.05; }
+}
+@media (max-width: 820px) and (orientation: portrait) and (max-height: 600px) {
+  #stage { padding: 4px 8px 6px; } .turn { font-size: 19px; } .turn small { display: none; }
+  .row { height: 31px; } .sum, .sum.all { min-height: 34px; } .sum .cat { font-size: 12px; padding-block: 1px 2px; }
+  .slot { min-height: 40px; margin-bottom: 4px; } #nextBtn { font-size: 16px; border-bottom-width: 3px; }
+  .roll { height: 46px; border-bottom-width: 4px; gap: 3px; } .roll b { font-size: 19px; } .side { min-height: 42px; }
+}
+@media (max-width: 620px) and (max-height: 560px) and (orientation: landscape) {
+  #app { grid-template-columns: minmax(0, 1fr) 55%; }
+  .row .cat { grid-template-columns: 1fr; padding-left: 5px; } .row .cat svg { display: none; } .row .cat b { font-size: 13.5px; }
+  .row, .sum { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 1), 30px); } .sum .cat { font-size: 11px; padding-left: 5px; }
+  .tools button { padding: 0 6px; } .turn { font-size: 16px; } #nextBtn { font-size: 14px; }
+}

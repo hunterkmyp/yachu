@@ -420,7 +420,7 @@
     if (!show) return;
     const v = ask >= 0 ? R.score(ask, g.dice) : null, last = g.round === 12 && g.cur === g.players.length - 1;
     nb.disabled = ask < 0; nb.classList.toggle("zero", v === 0);
-    nb.textContent = ask < 0 ? "점수판에서 칸을 눌러 주세요" : `${R.CATS[ask].name} ${v}점 기록하고 ${last ? "결과 보기" : "다음"} ▶`;
+    nb.textContent = ask < 0 ? "점수판에서 칸을 눌러 주세요" : `${R.CATS[ask].name} ${v}점 기록하고 ${last ? "결과\u00a0보기" : "다음"}\u00a0▶`;
   }
   function sheet(live) {
     const box = $("sheet"), n = g.players.length, focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.c : undefined;
