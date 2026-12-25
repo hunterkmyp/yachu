@@ -375,10 +375,11 @@
     if (!net || !g || g.over) return home();
     dialog('<h2>대전을 그만둘까요?</h2><p>지금 나가면 진 것으로 기록됩니다.</p><button class="ok" data-a="stay">계속하기</button><button class="ok alt" data-a="go">나가기</button>', { stay: () => {}, go: () => { if (net && g && !g.over) tally("l"); home(); } });
   }
+  const timeLeft = () => Math.max(0, Math.ceil(TURN - (Date.now() - clock) / 1000));
   function tick() {
     const el = document.getElementById("clock"); if (!net || !g || g.mode !== "net") return;
     if (g.over) { if (overAt && Date.now() - overAt > IDLE) { net.leave(); net = null; gone("시간이 지나 연결을 끝냈어요"); } return; }
-    const left = Math.max(0, Math.ceil(TURN - (Date.now() - clock) / 1000));
+    const left = timeLeft();
     if (el) { el.textContent = left; el.classList.toggle("hot", left <= 10); }
     if (g.cur === g.me) {
       if (left > 0) return; if (held) return letGo(); if (busy) return;
@@ -402,7 +403,7 @@
   function draw() {
     if (!g) return;
     const p = P(), two = g.players.length > 1, live = myTurn() && !busy && g.rolled;
-    $("turn").innerHTML = `${g.over ? "게임 끝" : two ? (p.name === "나" || (g.mode === "net" && g.cur === g.me) ? "내 차례" : `<span class="nm">${esc(p.name)}</span> 차례`) : "혼자 하기"}${g.mode === "net" && !g.over ? ' <span id="clock"></span>' : ""}<small>${g.round} / 12 라운드${g.mode === "ai" ? " · " + LEVEL[g.level][0] : g.mode === "net" ? " · 빠른 대전" : ""}</small>`;
+    $("turn").innerHTML = `${g.over ? "게임 끝" : two ? (p.name === "나" || (g.mode === "net" && g.cur === g.me) ? "내 차례" : `<span class="nm">${esc(p.name)}</span> 차례`) : "혼자 하기"}${g.mode === "net" && !g.over ? ` <span id="clock" class="${timeLeft() <= 10 ? "hot" : ""}">${timeLeft()}</span>` : ""}<small>${g.round} / 12 라운드${g.mode === "ai" ? " · " + LEVEL[g.level][0] : g.mode === "net" ? " · 빠른 대전" : ""}</small>`;
     const rb = $("rollBtn"); rb.disabled = !(canRoll() || held || (g.over && result)); $("rollText").textContent = g.over ? "결과 보기" : p.remote ? "상대 차례" : p.ai ? "컴퓨터 차례" : g.rolls === 0 ? "칸을 고르세요" : g.rolled || busy ? "다시 굴리기" : "굴리기";
     if (busy && !p.ai && g.rolls === 3) $("rollText").textContent = "굴리기";
     $("pips").innerHTML = [0, 1, 2].map((i) => `<i class="${i < g.rolls ? "on" : ""}"></i>`).join(""); rb.setAttribute("aria-label", `${$("rollText").textContent}, 남은 횟수 ${g.rolls}번`);
