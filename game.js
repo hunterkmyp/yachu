@@ -91,7 +91,7 @@
     draw(); if (!P().ai) guide();
   }
   function combo() { for (const c of [11, 10, 7, 8, 9]) if (P().s[c] === null && R.score(c, g.dice) > 0) return c; return -1; }
-  function guide() { say(g.rolls ? "남길 주사위를 누르거나 점수를 기록하세요" : "점수판에서 기록할 칸을 고르세요"); }
+  function guide() { say(g.rolls ? "주사위를 남기거나, 점수 칸을 눌러 기록하세요" : "점수판에서 기록할 칸을 눌러 주세요"); }
 
   function toggle(i) {
     Snd.unlock();
@@ -102,8 +102,7 @@
   function record(c) {
     Snd.unlock();
     if (!myTurn() || busy || !g.rolled || P().s[c] !== null) return;
-    const v = R.score(c, g.dice);
-    if (v === 0 && ask !== c) { ask = c; tip = null; Snd.ui(); draw(); say("한 번 더 누르면 0점으로 기록돼요"); return; }
+    if (ask !== c) { ask = c; tip = null; Snd.ui(); draw(); return; } // 처음 누르면 고르기만, "기록하고 다음"이나 같은 칸을 다시 누르면 기록
     undo = g.mode === "net" ? null : JSON.stringify(g);
     run(() => commit(c));
   }
@@ -408,7 +407,20 @@
     if (busy && !p.ai && g.rolls === 3) $("rollText").textContent = "굴리기";
     $("pips").innerHTML = [0, 1, 2].map((i) => `<i class="${i < g.rolls ? "on" : ""}"></i>`).join(""); rb.setAttribute("aria-label", `${$("rollText").textContent}, 남은 횟수 ${g.rolls}번`);
     $("undoBtn").disabled = g.mode === "net" ? !net : !undo; $("undoBtn").textContent = g.mode === "net" ? "한마디" : "되돌리기"; $("hintBtn").style.visibility = g.mode === "net" ? "hidden" : ""; $("hintBtn").disabled = !live || g.mode === "net";
-    sheet(live); touch(live);
+    next(live); sheet(live); touch(live);
+  }
+  /* 다음 차례로 넘어가는 단추. 안내 글 자리에 겹쳐 놓아 화면이 흔들리지 않음 */
+  const nb = document.createElement("button"); nb.id = "nextBtn"; nb.type = "button"; nb.hidden = true;
+  const slot = document.createElement("div"); slot.className = "slot"; $("say").before(slot); slot.append($("say"), nb);
+  nb.onclick = () => { if (ask >= 0) record(ask); };
+  function next(live) {
+    const show = live && (ask >= 0 || !g.rolls);
+    nb.hidden = !show; slot.classList.toggle("on", show);
+    $("sheet").toggleAttribute("data-need", live && !g.rolls && ask < 0); // 더 굴릴 수 없으면 점수판을 깜빡여 알림
+    if (!show) return;
+    const v = ask >= 0 ? R.score(ask, g.dice) : null, last = g.round === 12 && g.cur === g.players.length - 1;
+    nb.disabled = ask < 0; nb.classList.toggle("zero", v === 0);
+    nb.textContent = ask < 0 ? "점수판에서 칸을 눌러 주세요" : `${R.CATS[ask].name} ${v}점 기록하고 ${last ? "결과 보기" : "다음"} ▶`;
   }
   function sheet(live) {
     const box = $("sheet"), n = g.players.length, focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.c : undefined;
@@ -418,11 +430,11 @@
       const cells = g.players.map((p, i) => {
         const v = p.s[c];
         if (v !== null) return `<span class="pt ${v ? "" : "zero"} ${fresh && fresh[0] === i && fresh[1] === c ? "new" : ""}">${v}</span>`;
-        if (pick && i === g.cur) return `<span class="pt pre ${pre ? "" : "nil"}">${ask === c ? "0점<br>기록?" : pre}</span>`;
+        if (pick && i === g.cur) return `<span class="pt pre ${pre ? "" : "nil"}">${pre}</span>`;
         if (tip && tip.cat === c && i === g.cur && g.rolled) return `<span class="pt pre">${R.score(c, g.dice)}</span>`;
         return '<span class="pt none">·</span>';
       }).join("");
-      return `<${tag} class="row ${ask === c ? "ask" : ""} ${tip && tip.cat === c ? "tip" : ""}" ${pick ? `data-c="${c}" aria-label="${cat.name}, ${pre}점 기록"` : ""}><span class="cat">${cat.face ? dieSvg(cat.face) : ICON[cat.id]}<span><b>${cat.name}</b><small>${cat.sub}</small></span></span>${cells}</${tag}>`;
+      return `<${tag} class="row ${ask === c ? "ask" + (pre ? "" : " zero") : ""} ${tip && tip.cat === c ? "tip" : ""}" ${pick ? `data-c="${c}" aria-label="${cat.name}, ${pre}점 기록"` : ""}><span class="cat">${cat.face ? dieSvg(cat.face) : ICON[cat.id]}<span><b>${cat.name}</b><small>${cat.sub}</small></span></span>${cells}</${tag}>`;
     };
     const up = g.players.map((p) => R.upper(p.s)), me = up[g.players[g.cur].ai ? 0 : g.cur], left = R.BONUS_AT - me;
     box.innerHTML = `<div class="who" data-n="${n}"><span>점수판</span>${g.players.map((p, i) => `<span class="nm ${i === g.cur && !g.over ? "now" : ""}">${esc(p.name)}</span>`).join("")}</div>
@@ -473,10 +485,10 @@
   }
   const PAGES = {
     rules() {
-      dialog(`<h2>놀이 방법</h2><ol><li>주사위 다섯 개를 굴립니다. 한 차례에 세 번까지 굴릴 수 있어요.</li><li>마음에 드는 주사위를 누르면 아래 받침에 남고, 나머지만 다시 굴립니다.</li><li>점수판에서 한 칸을 골라 기록합니다. 칸마다 한 번만 쓸 수 있어요.</li><li>열두 칸을 모두 채우면 끝. 총점이 높으면 이깁니다.</li></ol>
+      dialog(`<h2>놀이 방법</h2><ol><li>주사위 다섯 개를 굴립니다. 한 차례에 세 번까지 굴릴 수 있어요.</li><li>마음에 드는 주사위를 누르면 아래 받침에 남고, 나머지만 다시 굴립니다.</li><li>점수판에서 한 칸을 누르고 <b>기록하고 다음</b> 단추를 누릅니다. 칸마다 한 번만 쓸 수 있어요.</li><li>열두 칸을 모두 채우면 끝. 총점이 높으면 이깁니다.</li></ol>
       <h3>숫자 칸</h3><p>같은 숫자의 눈을 모두 더합니다. 여섯 칸의 합이 63점을 넘거나 같으면 보너스 35점!</p>
       <h3>조합 칸</h3><div class="ex">${R.CATS.slice(6).map((c) => `<span class="d">${c.ex.map(dieSvg).join("")}</span><span><b>${c.name}</b><small>${c.sub}</small></span>`).join("")}</div>
-      <h3>단축키</h3><p>스페이스 굴리기(누르고 있으면 계속 흔들기) · 1~5 주사위 남기기 · H 힌트 · Z 되돌리기</p><h3>쓴 자료</h3><p>주사위 소리 Kenney · 나무 무늬 Poly Haven · 글꼴 Pretendard, 도현체 · three.js · cannon-es</p><button class="ok" data-a="x">알겠어요</button>`);
+      <h3>단축키</h3><p>스페이스 굴리기(누르고 있으면 계속 흔들기) · 엔터 기록하고 다음 · 1~5 주사위 남기기 · H 힌트 · Z 되돌리기</p><h3>쓴 자료</h3><p>주사위 소리 Kenney · 나무 무늬 Poly Haven · 글꼴 Pretendard, 도현체 · three.js · cannon-es</p><button class="ok" data-a="x">알겠어요</button>`);
     },
     records() {
       const ai = Object.keys(LEVEL).filter((k) => stat.ai[k]);
@@ -531,6 +543,7 @@
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) { Snd.unlock(); Snd.ui(); PAGES[b.dataset.open](); } });
   addEventListener("keydown", (e) => {
     if ($("dlg").open || !g || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && ask >= 0 && !e.repeat && !(document.activeElement && document.activeElement.tagName === "BUTTON")) { e.preventDefault(); record(ask); return; }
     if (e.code === "Space") {
       if (g.over) return;
       const a = document.activeElement; if (a && a !== rb && a.tagName === "BUTTON" && $("app").contains(a) && a.matches(":focus-visible")) return;
